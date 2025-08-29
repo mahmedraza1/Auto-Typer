@@ -4,8 +4,17 @@ import random
 import platform
 import os
 import ctypes
+import json
 from dataclasses import dataclass
 from typing import Optional, Tuple, Callable
+
+# Try to import requests for password validation
+try:
+    import requests
+except ImportError as e:
+    raise ImportError(
+        "Missing dependency 'requests'. Install with: pip install requests"
+    ) from e
 
 # Make sure we're running on Windows
 if platform.system() != "Windows":
@@ -87,6 +96,76 @@ def is_admin():
     try:
         return ctypes.windll.shell32.IsUserAnAdmin()
     except:
+        return False
+        
+        
+def validate_password(password):
+    """Validates the password against the one stored in the pastebin URL"""
+    url = "https://pastebin.com/raw/eKiZCNbX"
+    
+    try:
+        # Try to fetch the password from Pastebin with a timeout
+        response = requests.get(url, timeout=5)
+        
+        if response.status_code == 200:
+            try:
+                # Try to parse the JSON response
+                data = json.loads(response.text)
+                correct_password = data.get("access_code", "")
+                if not correct_password:
+                    # If the access_code key is missing or empty
+                    print("Error: Missing 'access_code' in the password data")
+                    messagebox.showerror(
+                        "Authentication Error",
+                        "The password verification data is invalid. Please contact the administrator."
+                    )
+                    return False
+                    
+                # Compare the passwords
+                return password == correct_password
+            except json.JSONDecodeError:
+                # If the response is not valid JSON
+                print("Error: Invalid JSON in password data")
+                messagebox.showerror(
+                    "Authentication Error",
+                    "The password verification data is corrupted. Please contact the administrator."
+                )
+                return False
+        else:
+            # If the server returned an error code
+            print(f"Server error: HTTP {response.status_code}")
+            messagebox.showerror(
+                "Authentication Error",
+                f"Could not connect to the authentication server (HTTP {response.status_code}).\n"
+                "Please check your internet connection and try again."
+            )
+            return False
+    except requests.exceptions.Timeout:
+        # If the request timed out
+        print("Error: Request timed out")
+        messagebox.showerror(
+            "Authentication Error",
+            "Connection to the authentication server timed out.\n"
+            "Please check your internet connection and try again."
+        )
+        return False
+    except requests.exceptions.ConnectionError:
+        # If there was a connection error
+        print("Error: Connection error")
+        messagebox.showerror(
+            "Authentication Error",
+            "Could not connect to the authentication server.\n"
+            "Please check your internet connection and try again."
+        )
+        return False
+    except Exception as e:
+        # Any other unexpected errors
+        print(f"Unexpected error: {str(e)}")
+        messagebox.showerror(
+            "Authentication Error",
+            f"An unexpected error occurred: {str(e)}\n"
+            "Please contact the administrator."
+        )
         return False
 
 
@@ -756,6 +835,111 @@ class AutoTyperApp(ctk.CTk):
             self._toggle_buttons(False)
 
 
+def show_password_dialog():
+    """Shows a password dialog and validates the entered password"""
+    # Create a root window first, but don't show it
+    root = ctk.CTk()
+    root.withdraw()  # Hide the root window
+    
+    # Make sure we're using dark mode for the dialog
+    ctk.set_appearance_mode("dark")
+    ctk.set_default_color_theme("blue")
+    
+    # Create a small dialog window
+    dialog = ctk.CTkToplevel(root)
+    dialog.title("Authentication Required")
+    dialog.geometry("400x200")
+    dialog.resizable(False, False)
+    
+    # Make it modal
+    dialog.grab_set()
+    dialog.focus_force()
+    
+    # Center on screen
+    width = 400
+    height = 200
+    x = (dialog.winfo_screenwidth() // 2) - (width // 2)
+    y = (dialog.winfo_screenheight() // 2) - (height // 2)
+    dialog.geometry(f"{width}x{height}+{x}+{y}")
+    
+    # Configure grid
+    dialog.grid_columnconfigure(0, weight=1)
+    
+    # Result variable
+    result = {"authenticated": False}
+    
+    # Add message
+    ctk.CTkLabel(
+        dialog,
+        text="Please enter the application password:",
+        font=ctk.CTkFont(size=14, weight="bold")
+    ).grid(row=0, column=0, padx=20, pady=(20, 10))
+    
+    # Add password field
+    password_var = tk.StringVar()
+    password_entry = ctk.CTkEntry(dialog, show="*", width=300, textvariable=password_var)
+    password_entry.grid(row=1, column=0, padx=20, pady=(10, 20))
+    password_entry.focus_set()
+    
+    # Status label
+    status_var = tk.StringVar(value="")
+    status_label = ctk.CTkLabel(
+        dialog,
+        textvariable=status_var,
+        text_color=AppColors.ERROR
+    )
+    status_label.grid(row=2, column=0, padx=20, pady=(0, 10))
+    
+    # Add buttons
+    button_frame = ctk.CTkFrame(dialog)
+    button_frame.grid(row=3, column=0, padx=20, pady=(10, 20), sticky="ew")
+    button_frame.grid_columnconfigure((0, 1), weight=1)
+    
+    def on_cancel():
+        result["authenticated"] = False
+        dialog.destroy()
+        root.destroy()
+    
+    def on_login():
+        password = password_var.get()
+        status_var.set("Verifying password...")
+        dialog.update()
+        
+        if validate_password(password):
+            result["authenticated"] = True
+            dialog.destroy()
+            root.destroy()
+        else:
+            status_var.set("Invalid password. Please try again.")
+            password_entry.delete(0, tk.END)
+            password_entry.focus_set()
+    
+    # Handle enter key
+    dialog.bind("<Return>", lambda event: on_login())
+    dialog.bind("<Escape>", lambda event: on_cancel())
+    
+    ctk.CTkButton(
+        button_frame,
+        text="Login",
+        command=on_login,
+        fg_color=AppColors.SUCCESS,
+        text_color="#212121"
+    ).grid(row=0, column=0, padx=(0, 5), pady=0, sticky="ew")
+    
+    ctk.CTkButton(
+        button_frame,
+        text="Cancel",
+        command=on_cancel,
+        fg_color=AppColors.ERROR
+    ).grid(row=0, column=1, padx=(5, 0), pady=0, sticky="ew")
+    
+    # Run the dialog main loop
+    dialog.protocol("WM_DELETE_WINDOW", on_cancel)  # Handle window close button
+    root.wait_window(dialog)
+    
+    return result["authenticated"]
+
+
 def main():
     """Main entry point for the application"""
     # Verify we're on Windows
@@ -777,8 +961,19 @@ def main():
             
         # Fix for Windows key sending lag
         pyautogui.PAUSE = 0.01  # Faster key operations on Windows
+        
+        # Initialize CTk before showing the password dialog
+        ctk.set_appearance_mode("dark")
+        ctk.set_default_color_theme("blue")
+        
+        # Show the password dialog - this creates its own Tk root window
+        authenticated = show_password_dialog()
+        
+        if not authenticated:
+            print("Authentication failed. Exiting.")
+            return
             
-        # Create and run the application
+        # Create and run the application (this creates a new CTk instance)
         app = AutoTyperApp()
         
         # Add a protocol for clean exit
@@ -786,6 +981,20 @@ def main():
         
         # Start the main loop
         app.mainloop()
+    except Exception as e:
+        # Show error in a message box
+        import traceback
+        error_msg = f"Error: {str(e)}\n\n{traceback.format_exc()}"
+        
+        try:
+            from tkinter import messagebox
+            messagebox.showerror("Application Error", error_msg)
+        except:
+            print(error_msg)
+        
+        # Don't re-raise, just exit
+        import sys
+        sys.exit(1)
         
     except Exception as e:
         # Show error in a message box

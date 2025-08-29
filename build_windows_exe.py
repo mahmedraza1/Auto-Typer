@@ -81,6 +81,8 @@ pyinstaller_command = [
     "--hidden-import=win32api",
     "--hidden-import=win32con",
     "--hidden-import=win32gui",
+    "--hidden-import=requests",
+    "--hidden-import=json",
     MAIN_SCRIPT
 ]
 
